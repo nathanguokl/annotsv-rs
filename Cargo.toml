@@ -1,0 +1,28 @@
+[package]
+name = "annotsv-rs"
+version = "3.5.10"
+edition = "2021"
+authors = [
+    "Nathan Guo (https://orcid.org/0009-0006-1872-6530)",
+    "Max Lam (https://orcid.org/0000-0002-4256-7844)",
+    "Joanna Tan (https://orcid.org/0000-0002-2391-9453)",
+]
+description = "Native Rust implementation of AnnotSV 3.5.10"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "annotsv-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+memchr = "2"
+rayon = "1"
+rustc-hash = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

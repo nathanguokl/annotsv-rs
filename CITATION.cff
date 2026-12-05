@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+title: "annotsv-rs"
+message: "If you use this software, please cite it using the metadata below."
+type: software
+version: "3.5.10"
+license: GPL-3.0-or-later
+authors:
+  - given-names: Nathan
+    family-names: Guo
+    orcid: "https://orcid.org/0009-0006-1872-6530"
+  - given-names: Max
+    family-names: Lam
+    affiliation: "Precision Health Research, Singapore (PRECISE)"
+    orcid: "https://orcid.org/0000-0002-4256-7844"
+  - given-names: Joanna
+    family-names: Tan
+    affiliation: "Genome Institute of Singapore, A*STAR"
+    orcid: "https://orcid.org/0000-0002-2391-9453"

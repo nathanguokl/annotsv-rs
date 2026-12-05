@@ -1,0 +1,5 @@
+/target
+**/*.rs.bk
+*.annotated.tsv
+*.unannotated.tsv
+.DS_Store
