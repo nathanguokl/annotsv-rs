@@ -33,7 +33,7 @@ fn cli_accepts_classic_annotsv_flags() {
         "-genomeBuild",
         "GRCh38",
         "-overlap",
-        "70",
+        "100",
         "-promoterSize",
         "500",
         "-annotationsDir",
@@ -47,7 +47,8 @@ fn cli_accepts_classic_annotsv_flags() {
             assert_eq!(cfg.output, tmp.join("chr1.annotsv.tsv"));
             assert_eq!(cfg.annotation_mode, AnnotationMode::Both);
             assert_eq!(cfg.genome_build, "GRCh38");
-            assert_eq!(cfg.overlap, 70.0);
+            assert_eq!(cfg.overlap, 100.0);
+            assert!(cfg.overwrite);
             assert_eq!(cfg.promoter_size, 500);
             assert_eq!(cfg.bracketed_alt_max_size, 10);
             assert_eq!(cfg.bracketed_alt_mode, "ALL");
@@ -982,6 +983,210 @@ fn nextflow_cli_ergonomics_bgz_parallel_gzip_and_chrom_mask() {
     assert!(txt.contains("0.700 (10 N)"));
     assert!(txt.contains("L1PA2"));
     assert!(txt.contains("GENE2"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_fails_fast_on_unsupported_flags_invalid_values_and_overwrite() {
+    use std::process::Command;
+
+    let tmp = temp_dir("cli_fail_fast");
+    let ann_dir = tmp.to_str().unwrap();
+    fs::create_dir_all(tmp.join("Annotations_Human")).unwrap();
+
+    // Unsupported or out-of-range flags must fail fast rather than silently degrading
+    let failing_cases: &[&[&str]] = &[
+        &["-overlap", "70"],
+        &["-overlap", "0"],
+        &["-overlap", "NaN"],
+        &["-hpo", "HP:0001250"],
+        &["-snvIndelFiles", "sample.snv.vcf.gz"],
+        &["-candidateSnvIndelFiles", "cand.snv.vcf.gz"],
+        &["-outputFile", "out.tsv.bgz"],
+        &["-genomeBuild", "mm10"],
+        &["-benignAF", "-0.1"],
+        &["-benignAF", "1.5"],
+        &["-benignAF", "NaN"],
+        &["-bracketedAltMode", "BOGUS"],
+        &["-metrics", "fr"],
+        &["-vcf", "1"],
+    ];
+
+    for extra in failing_cases {
+        let mut args = vec!["annotsv-rs", "-SVinputFile", "in.vcf", "-annotationsDir", ann_dir];
+        args.extend_from_slice(extra);
+        assert!(
+            parse_args(args).is_err(),
+            "expected parse_args to reject {extra:?}"
+        );
+    }
+
+    // Empty optional wrapper strings (-hpo "", -snvIndelFiles "") remain accepted
+    let ok_empty = parse_args([
+        "annotsv-rs",
+        "-SVinputFile",
+        "in.vcf",
+        "-annotationsDir",
+        ann_dir,
+        "-hpo",
+        "",
+        "-snvIndelFiles",
+        "",
+        "-candidateSnvIndelFiles",
+        "",
+        "-overwrite",
+        "0",
+    ])
+    .unwrap();
+    match ok_empty {
+        CliAction::Run(cfg) => assert!(!cfg.overwrite),
+        _ => panic!("expected Run action"),
+    }
+
+    // End-to-end binary checks: --version provenance & -overwrite 0 enforcement
+    let bin = env!("CARGO_BIN_EXE_annotsv-rs");
+    let ver = Command::new(bin).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    let ver_str = String::from_utf8(ver.stdout).unwrap();
+    assert!(ver_str.contains("annotsv-rs"));
+    assert!(ver_str.contains("AnnotSV 3.5.10 compatible"));
+
+    let existing_out = tmp.join("existing.annotated.tsv");
+    fs::write(&existing_out, "keep-me\n").unwrap();
+    let vcf_path = tmp.join("in.vcf");
+    fs::write(
+        &vcf_path,
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+    )
+    .unwrap();
+    let ow = Command::new(bin)
+        .args([
+            "-SVinputFile",
+            vcf_path.to_str().unwrap(),
+            "-outputFile",
+            existing_out.to_str().unwrap(),
+            "-annotationsDir",
+            ann_dir,
+            "-overwrite",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!ow.status.success());
+    assert_eq!(fs::read_to_string(&existing_out).unwrap(), "keep-me\n");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn vcf_sites_only_8col_single_cn_haploid_gt_and_bgz_rejection() {
+    let tmp = temp_dir("vcf_safety_fixes");
+    let genes_dir = tmp.join("Annotations_Human/Genes/GRCh38");
+    fs::create_dir_all(&genes_dir).unwrap();
+    fs::write(
+        genes_dir.join("genes.RefSeq.sorted.bed"),
+        "1\t1000\t20000\t+\tGENE1\tNM_000001\t1100\t19000\t1000,15000,\t5000,20000,\n",
+    )
+    .unwrap();
+
+    // 1. Standard 8-column sites-only VCF (no FORMAT column) + single-allelic <CN0>..<CN3>
+    let sites_vcf = tmp.join("sites_only.vcf");
+    fs::write(
+        &sites_vcf,
+        "##fileformat=VCFv4.2\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+         chr1\t2000\tcn0_del\tN\t<CN0>\t.\tPASS\tSVTYPE=CNV;END=12000\n\
+         chr1\t2000\tcn1_del\tN\t<CN1>\t.\tPASS\tSVTYPE=CNV;END=12000\n\
+         chr1\t2000\tcn2_dup\tN\t<CN2>\t.\tPASS\tSVTYPE=CNV;END=12000\n\
+         chr1\t2000\tcn3_dup\tN\t<CN3>\t.\tPASS\tSVTYPE=CNV;END=12000\n",
+    )
+    .unwrap();
+
+    let parsed = parse_vcf(&sites_vcf, &VcfParseOptions::default()).unwrap();
+    assert_eq!(parsed.svs.len(), 4);
+    assert!(parsed.sample_names.is_empty());
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn0_del").unwrap().sv_type,
+        "DEL"
+    );
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn1_del").unwrap().sv_type,
+        "DEL"
+    );
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn2_dup").unwrap().sv_type,
+        "DUP"
+    );
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn3_dup").unwrap().sv_type,
+        "DUP"
+    );
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn0_del").unwrap().svlen_str,
+        "-10000"
+    );
+    assert_eq!(
+        parsed.svs.iter().find(|s| s.id_col == "cn3_dup").unwrap().svlen_str,
+        "10000"
+    );
+
+    let db = AnnotSvDb::load(&tmp, "GRCh38", "RefSeq", 500, 0.01).unwrap();
+    let ann_opts = AnnotateOptions {
+        sv_min_size: 50,
+        annotation_mode: AnnotationMode::Full,
+        re_select1: true,
+        re_select2: true,
+        sv_input_info: true,
+        rank_filter: RankFilter::all(),
+        fix_upstream_bugs: false,
+    };
+
+    // Library-level annotate_all must reject .tsv.bgz output
+    assert!(annotate_all(&db, &parsed, ann_opts, &tmp.join("bad.tsv.bgz")).is_err());
+
+    // Valid .tsv output on 8-column sites-only VCF must have matching header and row column counts
+    let out_tsv = tmp.join("sites.annotated.tsv");
+    let (full, split) = annotate_all(&db, &parsed, ann_opts, &out_tsv).unwrap();
+    assert_eq!((full, split), (4, 0));
+    let txt = fs::read_to_string(&out_tsv).unwrap();
+    let mut lines = txt.lines();
+    let hdr_cols: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    assert!(!hdr_cols.contains(&"FORMAT"));
+    for row in lines {
+        assert_eq!(row.split('\t').count(), hdr_cols.len());
+    }
+
+    // 2. Haploid sex-chromosome genotypes (0 = ref, 1 = alt, . = missing) under --fix-upstream-bugs
+    let hap_vcf = tmp.join("haploid.vcf");
+    fs::write(
+        &hap_vcf,
+        "##fileformat=VCFv4.2\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMALE_REF\tMALE_ALT\tMALE_MISS\n\
+         chrX\t10000\thap_del\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=15000\tGT\t0\t1\t.\n",
+    )
+    .unwrap();
+    let parsed_hap_inc = parse_vcf(
+        &hap_vcf,
+        &VcfParseOptions {
+            fix_upstream_bugs: true,
+            missing_gt_in_samplesid: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(parsed_hap_inc.svs[0].samples_id, "MALE_ALT,MALE_MISS");
+
+    let parsed_hap_exc = parse_vcf(
+        &hap_vcf,
+        &VcfParseOptions {
+            fix_upstream_bugs: true,
+            missing_gt_in_samplesid: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(parsed_hap_exc.svs[0].samples_id, "MALE_ALT");
 
     let _ = fs::remove_dir_all(&tmp);
 }

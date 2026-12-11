@@ -4,15 +4,18 @@ message: "If you use this software, please cite it using the metadata below."
 type: software
 version: "3.5.10"
 license: GPL-3.0-or-later
+repository-code: "https://github.com/nathanguokl/annotsv-rs"
+url: "https://github.com/nathanguokl/annotsv-rs"
 authors:
+  - given-names: Joanna
+    family-names: Tan
+    affiliation: "Genome Institute of Singapore (GIS), Agency for Science, Technology and Research (A*STAR), Singapore"
+    orcid: "https://orcid.org/0000-0002-2391-9453"
   - given-names: Nathan
     family-names: Guo
+    affiliation: "Precision Health Research, Singapore (PRECISE), Singapore"
     orcid: "https://orcid.org/0009-0006-1872-6530"
   - given-names: Max
     family-names: Lam
-    affiliation: "Precision Health Research, Singapore (PRECISE)"
+    affiliation: "Lee Kong Chian School of Medicine, Nanyang Technological University, Singapore"
     orcid: "https://orcid.org/0000-0002-4256-7844"
-  - given-names: Joanna
-    family-names: Tan
-    affiliation: "Genome Institute of Singapore, A*STAR"
-    orcid: "https://orcid.org/0000-0002-2391-9453"

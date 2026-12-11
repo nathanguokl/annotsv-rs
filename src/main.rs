@@ -4,7 +4,7 @@ use annotsv_rs::db::{AnnotSvDb, ChromMask, DbLoadOptions};
 use annotsv_rs::index::ORDERED_CHROMS;
 use annotsv_rs::vcf::{parse_input, VcfParseOptions};
 use annotsv_rs::ANNOTSV_COMPAT_VERSION;
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::env;
 use std::fs;
 use std::time::Instant;
@@ -17,11 +17,21 @@ fn main() -> Result<()> {
             return Ok(());
         }
         CliAction::PrintVersion => {
-            println!("AnnotSV {ANNOTSV_COMPAT_VERSION}");
+            println!(
+                "annotsv-rs {} (AnnotSV {ANNOTSV_COMPAT_VERSION} compatible)",
+                env!("CARGO_PKG_VERSION")
+            );
             return Ok(());
         }
         CliAction::Run(c) => c,
     };
+
+    if !cfg.overwrite && cfg.output.exists() {
+        bail!(
+            "output file '{}' already exists and -overwrite 0 was specified",
+            cfg.output.display()
+        );
+    }
 
     if let Some(n) = cfg.threads.or_else(detect_env_threads) {
         rayon::ThreadPoolBuilder::new()
@@ -32,8 +42,8 @@ fn main() -> Result<()> {
 
     let t_total = Instant::now();
     if !cfg.quiet {
-        // AnnotSV-compatible provenance header (parsed by downstream tools like PRECISE SV)
-        println!("AnnotSV {ANNOTSV_COMPAT_VERSION} (annotsv-rs)");
+        // AnnotSV-compatible provenance header
+        println!("AnnotSV {ANNOTSV_COMPAT_VERSION} (annotsv-rs {})", env!("CARGO_PKG_VERSION"));
         println!("Command: {}", raw_args.join(" "));
         println!(
             "Annotations: {}/Annotations_Human/Genes/{}",

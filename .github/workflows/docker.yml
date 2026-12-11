@@ -21,14 +21,33 @@ env:
 
 jobs:
   test:
-    name: Rust unit & integration tests
-    runs-on: ubuntu-24.04
+    name: Rust test & lint (${{ matrix.os }}, ${{ matrix.toolchain }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            toolchain: stable
+            lint: true
+          - os: ubuntu-24.04
+            toolchain: "1.82.0"
+            lint: false
+          - os: macos-15
+            toolchain: stable
+            lint: false
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: ${{ matrix.lint && 'clippy' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Run cargo test
         run: cargo test --locked
+      - name: Run cargo clippy
+        if: matrix.lint
+        run: cargo clippy --all-targets --locked -- -D warnings
 
   docker:
     name: Multi-arch container image (linux/amd64, linux/arm64)
@@ -46,6 +65,22 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Smoke-test local linux/amd64 container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: annotsv-rs:smoke-test
+          cache-from: type=gha
+
+      - name: Verify container binaries and fail-fast CLI
+        run: |
+          docker run --rm annotsv-rs:smoke-test annotsv-rs --version
+          docker run --rm annotsv-rs:smoke-test AnnotSV --version
+          docker run --rm annotsv-rs:smoke-test AnnotSV --help >/dev/null
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
@@ -67,17 +102,17 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=branch
             type=sha,prefix=sha-
-            type=raw,value=3.5.10,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push multi-arch image
         id: build
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ github.event_name != 'pull_request' }}
+          platforms: linux/amd64,linux/arm64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -91,7 +126,7 @@ jobs:
           {
             echo "### Published GHCR Image"
             echo ""
-            echo "Pinned digest reference (for \`ANNOTSV_IMAGE_SOURCE\` / \`ANNOTSV_IMAGE\` in PRECISE SV):"
+            echo "Pinned digest reference:"
             echo '```text'
             echo "${PINNED}"
             echo '```'

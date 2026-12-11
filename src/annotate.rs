@@ -180,10 +180,7 @@ fn compute_gene_impact(
                 if i == 1 {
                     dist_left = Some(db_d);
                     ss_type_left = if strand == b'+' { "5'" } else { "3'" };
-                } else if i == nb_ex {
-                    dist_left = Some(da);
-                    ss_type_left = if strand == b'+' { "3'" } else { "5'" };
-                } else if da < db_d {
+                } else if i == nb_ex || da < db_d {
                     dist_left = Some(da);
                     ss_type_left = if strand == b'+' { "3'" } else { "5'" };
                 } else {
@@ -219,10 +216,7 @@ fn compute_gene_impact(
                 if i == 1 {
                     dist_right = Some(db_d);
                     ss_type_right = if strand == b'+' { "5'" } else { "3'" };
-                } else if i == nb_ex {
-                    dist_right = Some(da);
-                    ss_type_right = if strand == b'+' { "3'" } else { "5'" };
-                } else if da < db_d {
+                } else if i == nb_ex || da < db_d {
                     dist_right = Some(da);
                     ss_type_right = if strand == b'+' { "3'" } else { "5'" };
                 } else {
@@ -426,8 +420,8 @@ fn has_any_re_gene(
                     continue;
                 }
                 if !re_select1
-                    || db.hi_by_gene.get(g).map_or(false, |v| v == "3")
-                    || db.ts_by_gene.get(g).map_or(false, |v| v == "3")
+                    || db.hi_by_gene.get(g).is_some_and(|v| v == "3")
+                    || db.ts_by_gene.get(g).is_some_and(|v| v == "3")
                     || db.morbid_genes.contains_key(g)
                 {
                     return true;
@@ -474,10 +468,10 @@ fn query_re_gene(
         }
         let mut anns: Vec<String> = Vec::new();
         if re_select1 {
-            if db.hi_by_gene.get(g).map_or(false, |v| v == "3") {
+            if db.hi_by_gene.get(g).is_some_and(|v| v == "3") {
                 anns.push("HI=3".to_string());
             }
-            if db.ts_by_gene.get(g).map_or(false, |v| v == "3") {
+            if db.ts_by_gene.get(g).is_some_and(|v| v == "3") {
                 anns.push("TS=3".to_string());
             }
             if db.morbid_genes.contains_key(g) {
@@ -565,7 +559,7 @@ fn is_po_patho_hit(v: &PathogenicSv, start: i64, end: i64, sv_min_size: i64) -> 
     let po_e = end.min(ep);
     let denom = if len_p == 0 { 1 } else { len_p };
     let pct_val = (po_e - po_s) as f64 * 100.0 / denom as f64;
-    if pct_val >= 99.99 && pct_val <= 100.01 && format!("{pct_val:.2}") == "100.00" {
+    if (99.99..=100.01).contains(&pct_val) && format!("{pct_val:.2}") == "100.00" {
         return None;
     }
     Some(pct_val)
@@ -685,7 +679,7 @@ fn query_benign_one(
         sources.insert(track.source(v));
         coords.push(bed_coord_to_vcf(track.coord(v)));
         if let Some(af) = track.af_val(v) {
-            if best_af.as_ref().map_or(true, |(cur, _)| af > *cur) {
+            if best_af.as_ref().is_none_or(|(cur, _)| af > *cur) {
                 best_af = Some((af, track.af_str(v)));
             }
         }
@@ -719,7 +713,7 @@ fn has_po_benign_flags(
     track.index.any_overlap(chrom, start, end, |iv| {
         let coord = track.coord(&iv.val);
         let is_all_g = if !sv_genes.is_empty() {
-            gene_map.get(coord).map_or(false, |b_genes| {
+            gene_map.get(coord).is_some_and(|b_genes| {
                 sv_genes.iter().all(|g| b_genes.iter().any(|bg| bg == g))
             })
         } else {
@@ -737,6 +731,7 @@ fn has_po_benign_flags(
     (has_all, has_some)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn query_po_benign_one(
     track: &BenignTrack,
     gene_map: &FxHashMap<String, Vec<String>>,
@@ -777,7 +772,7 @@ fn query_po_benign_one(
             let v = &iv.val;
             let coord = track.coord(v);
             let is_all_g = if !sv_genes.is_empty() {
-                gene_map.get(coord).map_or(false, |b_genes| {
+                gene_map.get(coord).is_some_and(|b_genes| {
                     sv_genes.iter().all(|g| b_genes.iter().any(|bg| bg == g))
                 })
             } else {
@@ -852,15 +847,14 @@ fn query_breakpoint_tracks(
     chrom: usize,
     chrom_str: &str,
     bp: i64,
-) -> (String, String, String, String, String, String, String) {
+) -> Result<(String, String, String, String, String, String, String)> {
     let w_start = (bp - 100).max(0);
     let w_end = (bp + 100).max(0);
 
-    let gc = db
-        .fasta_gc
-        .as_ref()
-        .map(|f| f.gc_breakpoint_str(chrom, bp))
-        .unwrap_or_default();
+    let gc = match db.fasta_gc.as_ref() {
+        Some(f) => f.gc_breakpoint_str(chrom, bp)?,
+        None => String::new(),
+    };
 
     let (rep_c, rep_t) = if let Some(ref track) = db.repeats {
         let mut cs = Vec::new();
@@ -906,7 +900,7 @@ fn query_breakpoint_tracks(
         (String::new(), String::new())
     };
 
-    (gc, rep_c, rep_t, gap, segdup, bl_c, bl_ch)
+    Ok((gc, rep_c, rep_t, gap, segdup, bl_c, bl_ch))
 }
 
 fn is_tcl_decimal_score(s: &str) -> bool {
@@ -1032,7 +1026,7 @@ fn append_gene_tables_full(
                         let mut ok = true;
                         for &v in &vals {
                             if v.len() == 1 && v.as_bytes()[0].is_ascii_digit() {
-                                if min_v.map_or(true, |m| v < m) {
+                                if min_v.is_none_or(|m| v < m) {
                                     min_v = Some(v);
                                 }
                             } else {
@@ -1050,7 +1044,7 @@ fn append_gene_tables_full(
                         for &v in &vals {
                             if is_tcl_decimal_score(v) {
                                 if let Ok(f) = v.parse::<f64>() {
-                                    if best.map_or(true, |(bf, _)| f > bf) {
+                                    if best.is_none_or(|(bf, _)| f > bf) {
                                         best = Some((f, v));
                                     }
                                 }
@@ -1071,7 +1065,7 @@ fn append_gene_tables_full(
                     for &v in &vals {
                         if is_tcl_decimal_score(v) {
                             if let Ok(f) = v.parse::<f64>() {
-                                if best.map_or(true, |(bf, _)| f > bf) {
+                                if best.is_none_or(|(bf, _)| f > bf) {
                                     best = Some((f, v));
                                 }
                             }
@@ -1281,7 +1275,7 @@ fn write_sv_prefix(out: &mut String, kind: &InputKind, sv: &ParsedSv, sv_input_i
     out.push_str(sv.chrom_str);
     let _ = write!(out, "\t{sv_start_vcf}\t{}\t{}", sv.end_bed, sv.svlen_str);
     match kind {
-        InputKind::Vcf { .. } => {
+        InputKind::Vcf { has_format, .. } => {
             out.push('\t');
             out.push_str(&sv.sv_type);
             out.push('\t');
@@ -1301,7 +1295,7 @@ fn write_sv_prefix(out: &mut String, kind: &InputKind, sv: &ParsedSv, sv_input_i
                 out.push('\t');
                 out.push_str(&sv.alt_col);
             }
-            if !sv.format_and_samples.is_empty() {
+            if *has_format {
                 out.push('\t');
                 out.push_str(&sv.format_and_samples);
             }
@@ -1344,6 +1338,7 @@ struct RankedSv {
     rank: RankOutput,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_sv_into(
     out: &mut String,
     db: &AnnotSvDb,
@@ -1355,7 +1350,7 @@ fn format_sv_into(
     any_sv_overlaps_gene: bool,
     global_overlapped_genes: &FxHashSet<String>,
     coord_mult: &FxHashMap<(usize, i64, i64), usize>,
-) -> (usize, usize) {
+) -> Result<(usize, usize)> {
     let emit_full = matches!(opts.annotation_mode, AnnotationMode::Both | AnnotationMode::Full);
     let emit_split = matches!(opts.annotation_mode, AnnotationMode::Both | AnnotationMode::Split);
     let mut full_rows = 0usize;
@@ -1445,8 +1440,8 @@ fn format_sv_into(
             opts.fix_upstream_bugs,
         );
 
-        let bp_l = query_breakpoint_tracks(db, sv.chrom_id, sv.chrom_str, sv.pos_bed);
-        let bp_r = query_breakpoint_tracks(db, sv.chrom_id, sv.chrom_str, sv.end_bed);
+        let bp_l = query_breakpoint_tracks(db, sv.chrom_id, sv.chrom_str, sv.pos_bed)?;
+        let bp_r = query_breakpoint_tracks(db, sv.chrom_id, sv.chrom_str, sv.end_bed)?;
 
         write_sv_prefix(out, &vcf.kind, sv, opts.sv_input_info);
         out.push_str("\tfull");
@@ -1640,7 +1635,7 @@ fn format_sv_into(
         }
     }
 
-    (full_rows, split_rows)
+    Ok((full_rows, split_rows))
 }
 
 fn compress_gzip_member(raw: &[u8]) -> Result<Vec<u8>> {
@@ -1691,6 +1686,28 @@ pub fn annotate_all(
         }
     }
 
+    if db.gene_tables.len() >= 3 {
+        let mut missing_cols = Vec::new();
+        if hi_loc.is_none() {
+            missing_cols.push("HI");
+        }
+        if morbid_loc.is_none() {
+            missing_cols.push("OMIM_morbid");
+        }
+        if pli_loc.is_none() {
+            missing_cols.push("GnomAD_pLI");
+        }
+        if ddd_hi_loc.is_none() {
+            missing_cols.push("DDD_HI_percent");
+        }
+        if !missing_cols.is_empty() {
+            eprintln!(
+                "[annotsv-rs] WARNING: expected ACMG ranking column(s) [{}] not found in Annotations_Human/Gene-based tables; verify database schema compatibility.",
+                missing_cols.join(", ")
+            );
+        }
+    }
+
     // Pass 2 (parallel, lightweight): compute ACMG ranks + filter by -rankFiltering without
     // materializing any formatted TSV strings in memory.
     let mut ranked: Vec<RankedSv> = vcf
@@ -1708,9 +1725,7 @@ pub fn annotate_all(
                 }
             } else {
                 let nb_genes = hits.len();
-                let has_re = if nb_genes > 0 {
-                    false
-                } else if !opts.fix_upstream_bugs && !any_sv_overlaps_gene {
+                let has_re = if nb_genes > 0 || (!opts.fix_upstream_bugs && !any_sv_overlaps_gene) {
                     false
                 } else {
                     has_any_re_gene(
@@ -1913,6 +1928,17 @@ pub fn annotate_all(
         }
     }
 
+    if out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("bgz"))
+    {
+        anyhow::bail!(
+            "BGZF output ('{}') is not supported: annotsv-rs writes multi-member gzip (.tsv.gz), not BGZF",
+            out_path.display()
+        );
+    }
+
     // Prepare output file
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -1923,9 +1949,7 @@ pub fn annotate_all(
     let is_gz = out_path
         .extension()
         .and_then(|e| e.to_str())
-        .map_or(false, |e| {
-            e.eq_ignore_ascii_case("gz") || e.eq_ignore_ascii_case("bgz")
-        });
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"));
     let mut writer = BufWriter::with_capacity(8 << 20, out_file);
 
     let mut header = build_header(db, vcf, opts.sv_input_info);
@@ -1968,7 +1992,7 @@ pub fn annotate_all(
                         any_sv_overlaps_gene,
                         &global_overlapped_genes,
                         &coord_mult,
-                    );
+                    )?;
                     c_full += f;
                     c_split += s;
                 }

@@ -153,7 +153,7 @@ fn extract_info_substr<'a>(info: &'a str, key_eq: &str) -> Option<&'a str> {
 }
 
 /// Match Tcl `regexp "SVLEN=([0-9-]+)" $INFOcol`.
-fn extract_info_svlen<'a>(info: &'a str) -> Option<&'a str> {
+fn extract_info_svlen(info: &str) -> Option<&str> {
     let idx = info.find("SVLEN=")?;
     let rest = &info[idx + 6..];
     let len = rest
@@ -227,7 +227,7 @@ fn extract_insseq<'a>(info: &'a str) -> Option<&'a str> {
                 })
                 .count();
             if seq_len > 0 {
-                if best.map_or(true, |(bpos, _)| abs < bpos) {
+                if best.is_none_or(|(bpos, _)| abs < bpos) {
                     best = Some((abs, &rest[..seq_len]));
                 }
                 break;
@@ -567,20 +567,8 @@ pub fn parse_bed(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
 
     // Validate -svtBEDcol and -samplesidBEDcol against first data row width
     // (AnnotSV-general.tcl:checksvtBEDcol & checksamplesidBEDcol)
-    let svt_col = opts.svt_bed_col.and_then(|c| {
-        if c >= 4 && c <= first_ncols {
-            Some(c)
-        } else {
-            None
-        }
-    });
-    let sid_col = opts.samplesid_bed_col.and_then(|c| {
-        if c >= 4 && c <= first_ncols {
-            Some(c)
-        } else {
-            None
-        }
-    });
+    let svt_col = opts.svt_bed_col.filter(|&c| c >= 4 && c <= first_ncols);
+    let sid_col = opts.samplesid_bed_col.filter(|&c| c >= 4 && c <= first_ncols);
 
     // Build extra headers for columns 4..end (matching AnnotSV-config.tcl:672-708 & AnnotSV-write.tcl:129-144)
     let mut append_na_samples = false;
@@ -603,12 +591,12 @@ pub fn parse_bed(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                 extra_headers.push(raw_name.to_string());
             }
         }
-        if sid_col.is_none() {
+        if let Some(c) = sid_col {
+            effective_sid_col1 = c;
+        } else {
             extra_headers.push("Samples_ID".to_string());
             append_na_samples = true;
             effective_sid_col1 = hcols.len() + 1;
-        } else {
-            effective_sid_col1 = sid_col.unwrap();
         }
     } else {
         let mut user_k = 1usize;
@@ -622,12 +610,12 @@ pub fn parse_bed(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                 user_k += 1;
             }
         }
-        if sid_col.is_none() {
+        if let Some(c) = sid_col {
+            effective_sid_col1 = c;
+        } else {
             extra_headers.push("Samples_ID".to_string());
             append_na_samples = true;
             effective_sid_col1 = first_ncols + 1;
-        } else {
-            effective_sid_col1 = sid_col.unwrap();
         }
     }
 
@@ -659,7 +647,7 @@ pub fn parse_bed(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
         }
 
         // AnnotSV-genes.tcl:271-280: replace trailing empty field with `.`, trim whitespace on all cells
-        if cols.last().map_or(false, |s| s.is_empty()) {
+        if cols.last().is_some_and(|s| s.is_empty()) {
             if let Some(last) = cols.last_mut() {
                 *last = ".".to_string();
             }
@@ -895,8 +883,8 @@ pub fn parse_vcf(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
         if trimmed.starts_with('#') {
             if trimmed.starts_with("#CHROM") {
                 let cols: Vec<&str> = trimmed.split('\t').collect();
-                const REQUIRED: [&str; 9] = [
-                    "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
+                const REQUIRED: [&str; 8] = [
+                    "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO",
                 ];
                 for req in REQUIRED {
                     if !cols.contains(&req) {
@@ -908,9 +896,18 @@ pub fn parse_vcf(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                     }
                 }
                 has_chrom_header = true;
-                has_format = true;
-                if cols.len() >= 10 {
-                    sample_names = cols[9..].iter().map(|s| (*s).to_string()).collect();
+                if cols.len() >= 9 {
+                    if cols[8] == "FORMAT" {
+                        has_format = true;
+                        if cols.len() >= 10 {
+                            sample_names = cols[9..].iter().map(|s| (*s).to_string()).collect();
+                        }
+                    } else if cols[8..].iter().any(|c| !c.is_empty()) {
+                        bail!(
+                            "VCF header in '{}' is badly formatted: missing required column 'FORMAT'",
+                            path.display()
+                        );
+                    }
                 }
             }
             continue;
@@ -1058,9 +1055,10 @@ pub fn parse_vcf(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                     alt_out_info1 = tra_alt;
                 }
             } else {
-                // AnnotSV-vcf.tcl:534-542: strip outer `<` and `>` only (`^<(.+)>$`)
+                // Normalize symbolic ALT preserving angle brackets so single-allelic `<CN0>`..`<CNn>`
+                // as well as `<DEL>`, `<DUP>`, `<INV>`, `<INS>`, `<MEI>`, and multi-allelic `<CN2>,<CN3>` match.
                 let svtype_alt = if alt_clean.starts_with('<') && alt_clean.ends_with('>') {
-                    normalize_sv_type(&alt_clean[1..alt_clean.len() - 1])
+                    normalize_sv_type(&alt_clean)
                 } else {
                     ""
                 };
@@ -1365,7 +1363,7 @@ pub fn parse_vcf(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                 }
             }
             if !ciend.is_empty() {
-                if let Some(right_s) = ciend.split(',').last() {
+                if let Some(right_s) = ciend.split(',').next_back() {
                     if let Ok(cr) = right_s.parse::<i64>() {
                         if cr > 0 {
                             end_bed += cr;
@@ -1428,8 +1426,17 @@ pub fn parse_vcf(path: &Path, opts: &VcfParseOptions) -> Result<ParsedVcf> {
                             } else {
                                 s_val.split(':').nth(gi).unwrap_or("")
                             };
-                            if gt != "0/0" && gt != "0|0" {
-                                let is_missing = gt == "./." || gt == ".|.";
+                            let is_ref = if opts.fix_upstream_bugs {
+                                gt == "0/0" || gt == "0|0" || gt == "0"
+                            } else {
+                                gt == "0/0" || gt == "0|0"
+                            };
+                            if !is_ref {
+                                let is_missing = if opts.fix_upstream_bugs {
+                                    gt == "./." || gt == ".|." || gt == "."
+                                } else {
+                                    gt == "./." || gt == ".|."
+                                };
                                 if !is_missing || opts.missing_gt_in_samplesid {
                                     if !first {
                                         samples_id.push(',');

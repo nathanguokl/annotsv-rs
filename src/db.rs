@@ -584,7 +584,7 @@ fn parse_coord_start_end(coord: &str) -> (Option<i64>, Option<i64>) {
     // Matches AnnotSV's regex: [0-9]+:([0-9]+)-([0-9]+)
     if let Some(colon) = coord.find(':') {
         let left = &coord[..colon];
-        if left.as_bytes().last().map_or(false, |b| b.is_ascii_digit()) {
+        if left.as_bytes().last().is_some_and(|b| b.is_ascii_digit()) {
             let right = &coord[colon + 1..];
             if let Some((a, b)) = right.split_once('-') {
                 if let (Ok(s), Ok(e)) = (a.parse::<i64>(), b.parse::<i64>()) {
@@ -709,7 +709,7 @@ fn build_promoter_index_from_genes(
     let mut gene_ids: Vec<u32> = Vec::new();
     let prom_sz = promoter_size as i64;
     let mut buckets = empty_buckets();
-    for cid in 0..ORDERED_CHROMS.len() {
+    for (cid, bucket) in buckets.iter_mut().enumerate().take(ORDERED_CHROMS.len()) {
         let mut by_span: BTreeMap<(u32, u32), BTreeSet<&str>> = BTreeMap::new();
         for iv in genes.index.iter_chrom(cid) {
             let (p_left, p_right) = if iv.val.strand == b'+' {
@@ -730,7 +730,7 @@ fn build_promoter_index_from_genes(
                 gene_ids.push(gene_interner.intern(g));
             }
             let gene_len = (gene_ids.len() - gene_off as usize).min(u16::MAX as usize) as u16;
-            buckets[cid].push(Interval {
+            bucket.push(Interval {
                 start,
                 end,
                 val: RegElementRef {
@@ -894,7 +894,7 @@ fn find_first_matching(dir: &Path, suffix: &str) -> Option<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map_or(false, |n| n.ends_with(suffix))
+                .is_some_and(|n| n.ends_with(suffix))
         })
         .collect();
     matches.sort();
@@ -1288,7 +1288,7 @@ impl AnnotSvDb {
                     }
                 } else if gt.name.contains("_morbid.tsv") {
                     for (g, vals) in &gt.rows {
-                        if vals.first().map_or(false, |v| v == "yes") {
+                        if vals.first().is_some_and(|v| v == "yes") {
                             morbid_genes.insert(g.clone(), ());
                         }
                     }

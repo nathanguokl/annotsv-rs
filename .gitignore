@@ -3,3 +3,5 @@
 *.annotated.tsv
 *.unannotated.tsv
 .DS_Store
+
+/manuscript_review

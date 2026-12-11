@@ -296,7 +296,7 @@ impl<T> IntervalIndex<T> {
                 let s = item.start as i64;
                 let e = item.end as i64;
                 let matched = if s < e {
-                    s <= q_start - 1 && e >= q_start + 1
+                    s < q_start && e > q_start
                 } else {
                     s == q_start
                 };
@@ -430,50 +430,60 @@ impl FastaGcIndex {
 
     #[cfg(unix)]
     #[inline]
-    fn read_span(&self, offset: u64, buf: &mut [u8]) -> usize {
+    fn read_span(&self, offset: u64, buf: &mut [u8]) -> Result<usize> {
         let mut filled = 0usize;
         while filled < buf.len() {
             match self.file.read_at(&mut buf[filled..], offset + filled as u64) {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => {
+                    return Err(anyhow::anyhow!(
+                        "pread failed on reference FASTA at byte offset {}: {e}",
+                        offset + filled as u64
+                    ));
+                }
             }
         }
-        filled
+        Ok(filled)
     }
 
     #[cfg(not(unix))]
-    fn read_span(&self, offset: u64, buf: &mut [u8]) -> usize {
-        let Ok(mut f) = self.file.lock() else {
-            return 0;
-        };
-        if f.seek(SeekFrom::Start(offset)).is_err() {
-            return 0;
-        }
+    fn read_span(&self, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let mut f = self
+            .file
+            .lock()
+            .map_err(|_| anyhow::anyhow!("reference FASTA mutex poisoned"))?;
+        f.seek(SeekFrom::Start(offset))
+            .with_context(|| format!("seek failed on reference FASTA at byte offset {offset}"))?;
         let mut filled = 0usize;
         while filled < buf.len() {
             match f.read(&mut buf[filled..]) {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => {
+                    return Err(anyhow::anyhow!(
+                        "read failed on reference FASTA at byte offset {}: {e}",
+                        offset + filled as u64
+                    ));
+                }
             }
         }
-        filled
+        Ok(filled)
     }
 
     /// Compute GC content string over half-open BED interval `[max(0, bp-100), bp+100)`
     /// matching `bedtools nuc` + `AnnotSV-gccontent.tcl` lines 242-245 (`0.350 (94 N)`).
     #[inline]
-    pub fn gc_breakpoint_str(&self, chrom: usize, bp: i64) -> String {
+    pub fn gc_breakpoint_str(&self, chrom: usize, bp: i64) -> Result<String> {
         let Some(entry) = self.entries[chrom] else {
-            return String::new();
+            return Ok(String::new());
         };
         let start = (bp - 100).max(0) as u64;
         let end = ((bp + 100).max(0) as u64).min(entry.length);
         if start >= end || entry.line_bases == 0 {
-            return String::new();
+            return Ok(String::new());
         }
         let first_off =
             entry.offset + (start / entry.line_bases) * entry.line_bytes + (start % entry.line_bases);
@@ -490,7 +500,7 @@ impl FastaGcIndex {
             heap_buf = vec![0u8; span];
             &mut heap_buf[..]
         };
-        let n_read = self.read_span(first_off, raw_buf);
+        let n_read = self.read_span(first_off, raw_buf)?;
         let bytes = &raw_buf[..n_read];
 
         let mut gc = 0u64;
@@ -518,10 +528,10 @@ impl FastaGcIndex {
             pos += take as u64;
         }
         if total == 0 {
-            return String::new();
+            return Ok(String::new());
         }
         let frac = gc as f64 / total as f64;
-        if num_n > 0 && num_oth > 0 {
+        let s = if num_n > 0 && num_oth > 0 {
             format!("{frac:.3} ({num_n} N, {num_oth} Oth)")
         } else if num_n > 0 {
             format!("{frac:.3} ({num_n} N)")
@@ -529,7 +539,8 @@ impl FastaGcIndex {
             format!("{frac:.3} ({num_oth} Oth)")
         } else {
             format!("{frac:.3}")
-        }
+        };
+        Ok(s)
     }
 }
 

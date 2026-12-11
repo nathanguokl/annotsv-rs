@@ -2,13 +2,18 @@
 name = "annotsv-rs"
 version = "3.5.10"
 edition = "2021"
+rust-version = "1.82"
 authors = [
+    "Joanna Tan (https://orcid.org/0000-0002-2391-9453)",
     "Nathan Guo (https://orcid.org/0009-0006-1872-6530)",
     "Max Lam (https://orcid.org/0000-0002-4256-7844)",
-    "Joanna Tan (https://orcid.org/0000-0002-2391-9453)",
 ]
-description = "Native Rust implementation of AnnotSV 3.5.10"
+description = "Multi-threaded native Rust engine for high-throughput AnnotSV 3.5.10 structural variant annotation"
+repository = "https://github.com/nathanguokl/annotsv-rs"
+readme = "README.md"
 license = "GPL-3.0-or-later"
+keywords = ["bioinformatics", "structural-variants", "annotsv", "genomics", "acmg"]
+categories = ["science", "command-line-utilities"]
 
 [[bin]]
 name = "annotsv-rs"
